@@ -9,12 +9,19 @@ function fingersUp(lm) {
   return TIPS.map((t, i) => dist(lm[t], w) > dist(lm[PIPS[i]], w) * 1.12);
 }
 
+// 大拇指竖起来：指尖离食指根够远，并且明显在拇指根上方（画面 y 向下）
+function thumbUp(lm) {
+  const size = dist(lm[0], lm[9]);
+  return dist(lm[4], lm[5]) > size * 0.55 && lm[4].y < lm[2].y - size * 0.25 && lm[4].y < lm[5].y;
+}
+
 export function classifyHand(lm) {
   const [i, m, r, p] = fingersUp(lm);
   const n = [i, m, r, p].filter(Boolean).length;
   if (n >= 3 && m && r) return 'open';
+  if (i && m && !r && !p) return 'victory';
   if (i && !m && !r && !p) return 'point';
-  if (n === 0) return 'fist';
+  if (n === 0) return thumbUp(lm) ? 'thumbsUp' : 'fist';
   return 'other';
 }
 
@@ -31,7 +38,7 @@ export function classifyFrame(hands) {
     const ca = classifyHand(a);
     const cb = classifyHand(b);
     if (ca === 'open' && cb === 'open') return 'twoOpen';
-    for (const g of ['point', 'fist', 'open']) if (ca === g || cb === g) return g;
+    for (const g of ['victory', 'thumbsUp', 'point', 'fist', 'open']) if (ca === g || cb === g) return g;
     return 'other';
   }
   return classifyHand(hands[0]);
@@ -45,6 +52,8 @@ export const LABELS = {
   fist: '✊ 握拳',
   twoOpen: '🙌 双手张开',
   heart: '🫶 比心',
+  victory: '✌️ 剪刀手',
+  thumbsUp: '👍 点赞',
 };
 
 export class GestureTracker {
@@ -90,7 +99,8 @@ export class GestureTracker {
           anchor = h.x;
         }
       }
-      if (changes >= 2 && hi - lo > 0.12) {
+      // 要来回 3 次且幅度够大才算挥手：慢慢左右移动手掌是在转树，不能误判成清空
+      if (changes >= 3 && hi - lo > 0.15) {
         wave = true;
         this.hist.length = 0;
       }

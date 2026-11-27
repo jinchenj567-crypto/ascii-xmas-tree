@@ -385,6 +385,7 @@ function buildGarland(clip) {
       'vec3 totalEmissiveRadiance = emissive * vColor;',
     );
   };
+  patchShow(mat, null);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.userData.indexCount = geo.index.count;
   mesh.userData.perRing = radial * 6;
@@ -566,6 +567,124 @@ function buildGifts() {
   return { group, items };
 }
 
+// ---------- 灯光秀：一道光波从树底扫到树顶 ----------
+// 所有参与的材质共用这两个 uniform：uShowY 光波当前高度，uShowAmp 强度（0 = 关）
+export const show = { uShowY: { value: -10 }, uShowAmp: { value: 0 } };
+
+// 给 Lambert 材质打补丁：光波经过的高度自发光变强。tint 为 null 时用顶点颜色（彩带）
+function patchShow(mat, tint) {
+  const prev = mat.onBeforeCompile;
+  // 补丁代码文本一样、参数不同：必须给不同的缓存键，否则 three.js 会把两种材质编译成同一个着色器
+  mat.customProgramCacheKey = () => `show-${tint ? tint.join(',') : 'vcolor'}`;
+  mat.onBeforeCompile = (shader, r) => {
+    if (prev) prev(shader, r);
+    shader.uniforms.uShowY = show.uShowY;
+    shader.uniforms.uShowAmp = show.uShowAmp;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vShowY;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvShowY = (modelMatrix * vec4(position, 1.0)).y;');
+    const add = tint
+      ? `totalEmissiveRadiance += vec3(${tint.join(',')}) * band;`
+      : 'totalEmissiveRadiance += emissive * vColor * band * 4.0;';
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uShowY;\nuniform float uShowAmp;\nvarying float vShowY;')
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>\nfloat band = uShowAmp * exp(-pow((vShowY - uShowY) * 1.4, 2.0));\n${add}`,
+      );
+  };
+}
+
+// ---------- 烟花：升空的尾迹 → 炸开 → 带重力飘落 ----------
+const FW_MAX = 6; // 同时最多几朵
+const FW_POINTS = 200; // 每朵多少颗（太多会糊成实心球）
+const FIREWORK_VS = /* glsl */ `
+attribute float aBurst;
+attribute vec3 aDir;
+attribute vec3 aSeed;
+uniform float uStart[${FW_MAX}];
+uniform vec3 uCenter[${FW_MAX}];
+uniform float uHue[${FW_MAX}];
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+void main() {
+  int i = int(aBurst + 0.5);
+  float t = uTime - uStart[i];
+  vec3 c = uCenter[i];
+  float rise = 0.9;
+  vec3 p = c;
+  vec3 col = vec3(1.0);
+  float a = 0.0;
+  if (t > 0.0 && t < rise) {
+    // 升空：只用一小部分点画尾迹
+    float k = 1.0 - pow(1.0 - t / rise, 2.0);
+    float lag = aSeed.y * 0.25;
+    p = mix(vec3(c.x, 0.6, c.z), c, max(0.0, k - lag));
+    col = vec3(1.3, 1.05, 0.7);
+    a = step(aSeed.x, 0.1) * (1.0 - lag * 3.0);
+  } else if (t >= rise && t < rise + 3.0) {
+    float u = t - rise;
+    float speed = 1.7 * (0.75 + 0.25 * aSeed.y); // 速度差小一点，炸开是一圈壳而不是实心球
+    p = c + aDir * (1.0 - exp(-u * 2.4)) * speed + vec3(0.0, -0.32 * u * u, 0.0);
+    col = hsv2rgb(vec3(fract(uHue[i] + (aSeed.z - 0.5) * 0.08), 0.75, 1.3));
+    col = mix(vec3(1.4), col, smoothstep(0.0, 0.35, u)); // 刚炸开是白的
+    float flicker = 0.65 + 0.35 * sin(uTime * 25.0 + aSeed.x * 60.0);
+    a = (1.0 - smoothstep(1.0, 3.0, u)) * mix(1.0, flicker, smoothstep(0.8, 1.6, u));
+  }
+  emit(p, col, a * uOpacity);
+}
+`;
+
+function buildFireworks(rand) {
+  const n = FW_MAX * FW_POINTS;
+  const burst = new Float32Array(n);
+  const dir = new Float32Array(n * 3);
+  const seed = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    burst[i] = Math.floor(i / FW_POINTS);
+    // 球面上均匀分布的方向
+    const zz = rand() * 2 - 1;
+    const a = rand() * Math.PI * 2;
+    const r = Math.sqrt(1 - zz * zz);
+    dir.set([Math.cos(a) * r, zz, Math.sin(a) * r], i * 3);
+    seed.set([rand(), rand(), rand()], i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+  g.setAttribute('aBurst', new THREE.BufferAttribute(burst, 1));
+  g.setAttribute('aDir', new THREE.BufferAttribute(dir, 3));
+  g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 3));
+  const m = pointMaterial(
+    FIREWORK_VS,
+    {
+      uStart: { value: new Array(FW_MAX).fill(-100) },
+      uCenter: { value: Array.from({ length: FW_MAX }, () => new THREE.Vector3()) },
+      uHue: { value: new Array(FW_MAX).fill(0) },
+    },
+    { dense: false, dissolve: false },
+  );
+  m.uniforms.uSize.value = 0.06;
+  m.uniforms.uOpacity.value = 1.2;
+  const obj = new THREE.Points(g, m);
+  obj.frustumCulled = false;
+  let next = 0;
+  // 放一轮：3 朵，错开 0.35 秒，在树后方的夜空里
+  obj.userData.launch = (now) => {
+    for (let k = 0; k < 3; k++) {
+      const u = m.uniforms;
+      u.uStart.value[next] = now + k * 0.35;
+      // 左右交替、避开正中，不压住树顶的星星
+      const side = (next % 2 ? 1 : -1) * (1.5 + Math.random() * 2.2);
+      u.uCenter.value[next].set(side, 6.3 + Math.random() * 1.6, -4 - Math.random() * 2.5);
+      u.uHue.value[next] = Math.random();
+      next = (next + 1) % FW_MAX;
+    }
+  };
+  return obj;
+}
+
 // ---------- 组装 ----------
 export function buildWorld() {
   const rand = mulberry32(20261225);
@@ -588,7 +707,9 @@ export function buildWorld() {
   const snow = buildSnow(rand);
   const intro = buildIntro(rand);
   const starOutline = buildStarOutline(rand);
-  scene.add(ground, stars, snow, intro, starOutline);
+  const fireworks = buildFireworks(rand);
+  scene.add(ground, stars, snow, intro, starOutline, fireworks);
+  patchShow(tree.materials[0], [0.45, 0.9, 0.55]); // 光波扫过时树也亮一圈
 
   const starGlow = new THREE.Sprite(
     new THREE.SpriteMaterial({ map: starTexture(), color: 0xffe2a8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }),
@@ -627,7 +748,8 @@ export function buildWorld() {
     shared.uTime.value = t;
     shared.uDissolve.value = S.dissolve;
 
-    treeGroup.rotation.y = t * 0.15;
+    // 自转 + 手掌拨动的角度
+    treeGroup.rotation.y = t * 0.15 + S.spin;
 
     intro.material.uniforms.uIn.value = S.introIn;
     intro.material.uniforms.uOut.value = S.introOut;
@@ -654,15 +776,26 @@ export function buildWorld() {
     garland.geometry.setDrawRange(0, rings * garland.userData.perRing);
     garland.material.emissiveIntensity = 0.45 + 0.1 * Math.sin(t * 3);
 
+    // 灯光秀：光波 1.6 秒从树底扫到树顶，最后星星爆亮
+    const st = S.showT;
+    const on = st >= 0 && st < 2.6;
+    show.uShowAmp.value = on ? 1 - smooth(1.8, 2.6, st) : 0;
+    show.uShowY.value = -0.5 + (Math.min(st, 1.6) / 1.6) * (TREE_TOP + 1.2);
     updateBaubles(baubles.berries, S.afterDraw, S.dissolve, t);
     updateBaubles(baubles.big, S.orn, S.dissolve, t);
+    for (const b of [...baubles.berries, ...baubles.big]) {
+      const band = on ? show.uShowAmp.value * Math.exp(-Math.pow((b.base.y - show.uShowY.value) * 1.4, 2)) : 0;
+      b.mesh.material.emissiveIntensity = 0.35 + band * 2.5;
+    }
 
     starOutline.visible = S.star > 0;
     starOutline.material.uniforms.uProgress.value = Math.min(1, S.star / 0.7);
     starOutline.material.uniforms.uTip.value = S.star < 0.7 ? 1 : 0;
     // 描完后轮廓退到背后，让位给星光
     starOutline.material.uniforms.uOpacity.value = 1.2 - 0.8 * smooth(0.7, 1, S.star);
-    starGlow.material.opacity = smooth(0.65, 1, S.star) * (0.85 + 0.15 * Math.sin(t * 1.6)) * (1 - S.dissolve);
+    const burst = on ? smooth(1.3, 1.7, st) * (1 - smooth(1.9, 2.6, st)) : 0; // 灯光秀结尾星星爆亮
+    starGlow.material.opacity = Math.min(1, smooth(0.65, 1, S.star) * (0.85 + 0.15 * Math.sin(t * 1.6) + burst)) * (1 - S.dissolve);
+    starGlow.scale.setScalar(3.2 * (1 + 0.6 * burst));
 
     snow.material.uniforms.uOpacity.value = S.snow * 0.8;
     snow.visible = S.snow > 0.01;
@@ -683,5 +816,5 @@ export function buildWorld() {
     });
   }
 
-  return { scene, update };
+  return { scene, update, launchFireworks: () => fireworks.userData.launch(shared.uTime.value) };
 }

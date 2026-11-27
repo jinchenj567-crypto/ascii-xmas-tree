@@ -92,6 +92,9 @@ function freshState(now = 0) {
     ornTarget: 0,
     snow: 0,
     snowTarget: 0,
+    showT: -1, // 灯光秀进行了多少秒，-1 = 没在放
+    spin: 0, // 手掌拨动累计的转角
+    spinVel: 0,
     dissolve: 0,
     resetting: false,
     cooldownUntil: now + 1200,
@@ -119,6 +122,12 @@ function onGesture(g, now) {
       break;
     case 'fist':
       if (S.treeDone) S.snowTarget = 1;
+      break;
+    case 'victory':
+      if (S.treeDone) world.launchFireworks();
+      break;
+    case 'thumbsUp':
+      if (S.treeDone && S.showT < 0) S.showT = 0;
       break;
     default:
   }
@@ -170,6 +179,17 @@ function step(dt, now, stable, tipSpeed) {
   S.orn = approach(S.orn, S.ornTarget, 0.25, dt);
 
   S.snow = approach(S.snow, S.snowTarget, 0.35, dt);
+
+  if (S.showT >= 0) {
+    S.showT += dt;
+    if (S.showT > 2.6) S.showT = -1;
+  }
+
+  // 手掌拨动树：松手后带惯性慢慢停下
+  if (!spinDriven) {
+    S.spin += S.spinVel * dt;
+    S.spinVel *= Math.exp(-dt * 1.4);
+  }
 }
 
 function hintText() {
@@ -181,7 +201,7 @@ function hintText() {
   if (S.giftsT < 0) return '🙌 双手张开，放上礼物';
   if (S.ornTarget === 0) return '🫶 双手比心，挂上彩球';
   if (S.snowTarget === 0) return '✊ 握拳，让雪慢慢落下';
-  return '👋 挥手，让光点飞走';
+  return '✌️ 放烟花 · 👍 灯光秀 · 🖐 左右移动转树 · 👋 挥手重来';
 }
 
 // 开场镜头离文字近一点，地面出现后慢慢拉远；之后一直有很轻的手持感晃动
@@ -203,8 +223,8 @@ let lastDetect = 0;
 let lastTip = null;
 let tipSpeed = 0;
 
-const sim = { gesture: null, until: 0 };
-const KEYMAP = { 1: 'open', 2: 'point', 3: 'twoOpen', 4: 'heart', 5: 'fist' };
+const sim = { gesture: null, until: 0, spin: 0, spinUntil: 0 };
+const KEYMAP = { 1: 'open', 2: 'point', 3: 'twoOpen', 4: 'heart', 5: 'fist', 7: 'victory', 8: 'thumbsUp' };
 window.addEventListener('keydown', (e) => {
   const now = performance.now();
   const k = e.key.toLowerCase();
@@ -214,6 +234,11 @@ window.addEventListener('keydown', (e) => {
     sim.until = now + (k === '2' ? 4000 : 900);
   } else if (k === '6') {
     onWave();
+  } else if (k === 'arrowleft' || k === 'arrowright') {
+    // 键盘模拟手掌拨树
+    stopDemo();
+    sim.spin = k === 'arrowleft' ? -3 : 3;
+    sim.spinUntil = now + 350;
   } else if (k === 'd') {
     cycleDensity();
   } else if (k === 'r') {
@@ -234,7 +259,7 @@ function detect(now) {
 }
 
 // ---------- 手势反馈 ----------
-const ICONS = { open: '✋', point: '☝️', twoOpen: '🙌', heart: '🫶', fist: '✊' };
+const ICONS = { open: '✋', point: '☝️', twoOpen: '🙌', heart: '🫶', fist: '✊', victory: '✌️', thumbsUp: '👍' };
 
 // 这个手势现在做了有没有用：只有“有用”的手势才显示进度圆环，避免乱闪
 function actionable(g, now) {
@@ -245,12 +270,41 @@ function actionable(g, now) {
     case 'twoOpen': return S.treeDone && S.giftsT < 0;
     case 'heart': return S.treeDone && S.ornTarget === 0;
     case 'fist': return S.treeDone && S.snowTarget === 0;
+    case 'victory': return S.treeDone;
+    case 'thumbsUp': return S.treeDone && S.showT < 0;
     default: return false;
   }
 }
 
 // 手在舞台上的位置（画面是镜像的，所以 x 取反）
 const palm = (lm) => ({ x: 1 - lm[9].x, y: lm[9].y });
+
+// 单手张开、树已画好时：手掌左右移动直接拨动树（不需要等进度圆环）
+let spinDriven = false;
+let lastPalmX = null;
+function updateSpin(dt, raw) {
+  const simSpin = sim.spin && performance.now() < sim.spinUntil;
+  if (simSpin) {
+    spinDriven = true;
+    S.spin += sim.spin * dt;
+    S.spinVel = sim.spin;
+    return;
+  }
+  const canSpin = S.treeDone && !S.resetting && hands.length === 1 && raw === 'open';
+  if (!canSpin) {
+    spinDriven = false;
+    lastPalmX = null;
+    return;
+  }
+  const x = palm(hands[0]).x;
+  if (lastPalmX !== null) {
+    const dx = x - lastPalmX;
+    S.spin += dx * 7; // 手从画面一边移到另一边 ≈ 转一圈多
+    S.spinVel = S.spinVel * 0.6 + ((dx * 7) / Math.max(dt, 1e-3)) * 0.4;
+  }
+  lastPalmX = x;
+  spinDriven = true;
+}
 let flash = null; // { g, at, x, y }
 
 function gestureFx(now, raw, progress, fired) {
@@ -315,6 +369,7 @@ function frame(now) {
   if (fired) onGesture(fired, now);
   if (wave) onWave();
 
+  updateSpin(dt, raw);
   step(dt, now, stable, tipSpeed);
   updateCamera((now - t0) / 1000);
   world.update(S, (now - t0) / 1000);
@@ -361,7 +416,7 @@ function stopDemo() {
   demoToken++;
   if (demoOn) {
     demoOn = false;
-    status('键盘：1 张手 · 2 食指 · 3 双手 · 4 比心 · 5 握拳 · 6 挥手 · R 重置');
+    status('键盘：1 张手 2 食指 3 双手 4 比心 5 握拳 6 挥手 7 剪刀手 8 点赞 ←→ 转树 R 重置');
   }
 }
 async function runDemo() {
@@ -374,6 +429,11 @@ async function runDemo() {
     return alive();
   };
   const hold = (g, ms) => {
+    if (g === 'spin') {
+      sim.spin = 2.6;
+      sim.spinUntil = performance.now() + ms;
+      return;
+    }
     sim.gesture = g;
     sim.until = performance.now() + ms;
   };
@@ -386,7 +446,11 @@ async function runDemo() {
       ['point', 7000, 7600],
       ['twoOpen', 900, 2600],
       ['heart', 900, 4800],
-      ['fist', 900, 5000],
+      ['fist', 900, 3500],
+      ['victory', 900, 3200],
+      ['thumbsUp', 900, 3000],
+      ['spin', 1500, 3000],
+      ['victory', 900, 3500],
     ];
     for (const [g, holdMs, after] of steps) {
       if (!alive()) return;
@@ -401,7 +465,7 @@ async function runDemo() {
 
 $('btn-demo').addEventListener('click', () => {
   $('start').classList.add('hidden');
-  status('演示中 · 电脑上可按 1–6 自己操作');
+  status('演示中 · 电脑上可按数字键自己操作');
   runDemo();
 });
 
