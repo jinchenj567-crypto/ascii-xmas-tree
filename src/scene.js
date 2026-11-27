@@ -113,7 +113,7 @@ const GENERIC_VS = /* glsl */ `
 attribute vec3 color;
 attribute float aOrder;
 attribute vec3 aSeed;
-uniform float uProgress, uTip, uFall, uTwinkle;
+uniform float uProgress, uTip, uFall, uTwinkle, uSparkle;
 void main() {
   vec3 p = position;
   float a = uOpacity * uGain * step(aOrder, uProgress);
@@ -127,6 +127,11 @@ void main() {
   if (uTwinkle > 0.0) {
     float tw = 0.35 + 0.65 * (0.5 + 0.5 * sin(uTime * (0.8 + aSeed.z * 1.6) + aSeed.x * 50.0));
     a *= mix(1.0, tw, uTwinkle);
+  }
+  if (uSparkle > 0.0) {
+    // 大部分时间暗着，偶尔“叮”地亮一下
+    float f = pow(0.5 + 0.5 * sin(uTime * (2.0 + aSeed.z * 4.0) + aSeed.x * 80.0), 12.0);
+    a *= mix(1.0, 0.15 + 3.0 * f, uSparkle);
   }
   vec4 w = modelMatrix * vec4(p, 1.0);
   w.xyz += dissolveOffset(aSeed);
@@ -159,6 +164,7 @@ function genericPoints(pts, opts, rand) {
       uTip: { value: opts.tip ?? 0 },
       uFall: { value: opts.fall ?? 0 },
       uTwinkle: { value: opts.twinkle ?? 0 },
+      uSparkle: { value: opts.sparkle ?? 0 },
     },
     opts,
   );
@@ -254,7 +260,7 @@ function buildIntro(rand) {
 // 每层是一个圆锥，底边做成参差的枝梢，并带一点明暗噪声，避免整片太平。
 function buildTreeMesh(rand, clip) {
   const group = new THREE.Group();
-  const mat = new THREE.MeshLambertMaterial({ color: 0x3fb060, vertexColors: true, clippingPlanes: [clip], transparent: true, side: THREE.DoubleSide });
+  const mat = new THREE.MeshLambertMaterial({ color: 0x2f9a4c, vertexColors: true, clippingPlanes: [clip], transparent: true, side: THREE.DoubleSide });
   TIERS.forEach((t, ti) => {
     const geo = new THREE.ConeGeometry(t.r, t.h, 72, 12, true);
     const pos = geo.attributes.position;
@@ -347,21 +353,34 @@ function buildThread(rand) {
 }
 
 // 彩带：沿螺旋的一条彩虹色管子（原视频里一圈圈的彩色条带）
+// 彩带路径：斜着缠（在螺旋基础上，高度随角度起伏，原片的彩带是一圈圈斜绕的）
+function garlandAt(t, out = 0) {
+  const th = t * THREAD_TURNS * Math.PI * 2;
+  const y = THREAD_Y0 + 0.15 + t * (TREE_TOP - THREAD_Y0 - 0.45) + 0.2 * Math.sin(th + 0.8);
+  const r = treeRadiusAt(y) + 0.12 + out;
+  return [Math.cos(th) * r, y, Math.sin(th) * r];
+}
+
+// 彩带上一闪一闪的亮点，像金属拉花
+function buildTinsel(rand) {
+  const pts = [];
+  for (let k = 0; k < 900; k++) {
+    const t = rand();
+    const [x, y, z] = garlandAt(t, 0.06);
+    const c = rand() < 0.5 ? [1.6, 1.5, 1.3] : [1.6, 1.2, 0.6];
+    pts.push({ p: [x + (rand() - 0.5) * 0.1, y + (rand() - 0.5) * 0.1, z + (rand() - 0.5) * 0.1], c, o: t });
+  }
+  return genericPoints(pts, { size: 0.045, opacity: 1, sparkle: 1 }, rand);
+}
+
 function buildGarland(clip) {
   const N = 420;
   const pts = [];
-  // 斜着缠：在螺旋基础上，让高度随角度起伏（原片的彩带是一圈圈斜绕的，不是水平环）
-  for (let k = 0; k <= N; k++) {
-    const t = k / N;
-    const th = t * THREAD_TURNS * Math.PI * 2;
-    const y = THREAD_Y0 + 0.15 + t * (TREE_TOP - THREAD_Y0 - 0.45) + 0.2 * Math.sin(th + 0.8);
-    const r = treeRadiusAt(y) + 0.1;
-    pts.push(new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r));
-  }
+  for (let k = 0; k <= N; k++) pts.push(new THREE.Vector3(...garlandAt(k / N)));
   const curve = new THREE.CatmullRomCurve3(pts);
   const tubular = 900;
   const radial = 6;
-  const geo = new THREE.TubeGeometry(curve, tubular, 0.1, radial, false);
+  const geo = new THREE.TubeGeometry(curve, tubular, 0.15, radial, false); // 粗一点，是“带”不是“线”
   const colors = new Float32Array(geo.attributes.position.count * 3);
   const c = new THREE.Color();
   for (let i = 0; i <= tubular; i++) {
@@ -375,7 +394,7 @@ function buildGarland(clip) {
     vertexColors: true,
     color: new THREE.Color(1.2, 1.2, 1.2),
     emissive: 0xffffff,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.25, // 自发光弱一些，背光侧会隐进黑暗里
     clippingPlanes: [clip],
     transparent: true,
   });
@@ -402,13 +421,14 @@ function buildBaubles(rand) {
       const t = TIERS[ti];
       const c = perTier[ti];
       for (let k = 0; k < c; k++) {
-        const y = t.y0 + 0.08 + rand() * 0.25 * t.h;
+        // 挂在每层下沿的枝梢上，最显眼
+        const y = t.y0 + 0.03 + rand() * 0.14 * t.h;
         const th = ti * 1.3 + (k / c) * Math.PI * 2 + (rand() - 0.5) * 0.5;
-        const r = treeRadiusAt(y) + size * 0.4;
+        const r = treeRadiusAt(y) + size * 0.55;
         const color = palette[n % palette.length];
         const mesh = new THREE.Mesh(
           sphere,
-          new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.35, transparent: true }),
+          new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.55, transparent: true }),
         );
         mesh.visible = false;
         list.push({ mesh, base: new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r), size });
@@ -418,8 +438,8 @@ function buildBaubles(rand) {
     }
     return list;
   };
-  const berries = make(30, 0.09, [0xe0302a, 0xc82020, 0xf0a030], [8, 7, 6, 4, 3, 2]);
-  const big = make(26, 0.15, [0xffc93c, 0x4f86ff, 0xe8e8f0, 0xff6fa8, 0xb05cff, 0xff5a3c], [7, 6, 5, 4, 3, 1]);
+  const berries = make(36, 0.14, [0xe8302a, 0xd42424, 0xf0a030], [9, 8, 7, 5, 4, 3]);
+  const big = make(26, 0.19, [0xffc93c, 0x4f86ff, 0xe8e8f0, 0xff6fa8, 0xb05cff, 0xff5a3c], [7, 6, 5, 4, 3, 1]);
   return { berries, big };
 }
 
@@ -699,8 +719,9 @@ export function buildWorld() {
   const dust = buildDust(rand);
   const thread = buildThread(rand);
   const garland = buildGarland(clip);
+  const tinsel = buildTinsel(rand);
   const baubles = buildBaubles(rand);
-  treeGroup.add(tree.group, dust, thread, garland, ...baubles.berries.map((b) => b.mesh), ...baubles.big.map((b) => b.mesh));
+  treeGroup.add(tree.group, dust, thread, garland, tinsel, ...baubles.berries.map((b) => b.mesh), ...baubles.big.map((b) => b.mesh));
 
   const ground = buildGround();
   const stars = buildStars(rand);
@@ -723,7 +744,7 @@ export function buildWorld() {
   scene.add(gifts.group);
 
   // 光从左上前方来：左边亮、右边暗，这是字符画有立体感的关键
-  scene.add(new THREE.AmbientLight(0xffffff, 0.13)); // 背光面保留一层暗暗的小点，不至于整块空掉
+  scene.add(new THREE.AmbientLight(0xffffff, 0.08)); // 背光面只留一层很暗的小点（原片右半边几乎是黑的）
   const key = new THREE.DirectionalLight(0xffffff, 4.6);
   key.position.set(-9, 5.5, 2);
   scene.add(key);
@@ -774,7 +795,9 @@ export function buildWorld() {
     garland.visible = S.garland > 0;
     const rings = Math.floor(S.garland * (garland.userData.indexCount / garland.userData.perRing));
     garland.geometry.setDrawRange(0, rings * garland.userData.perRing);
-    garland.material.emissiveIntensity = 0.45 + 0.1 * Math.sin(t * 3);
+    garland.material.emissiveIntensity = 0.22 + 0.06 * Math.sin(t * 3);
+    tinsel.visible = S.garland > 0;
+    tinsel.material.uniforms.uProgress.value = S.garland;
 
     // 灯光秀：光波 1.6 秒从树底扫到树顶，最后星星爆亮
     const st = S.showT;
@@ -785,7 +808,7 @@ export function buildWorld() {
     updateBaubles(baubles.big, S.orn, S.dissolve, t);
     for (const b of [...baubles.berries, ...baubles.big]) {
       const band = on ? show.uShowAmp.value * Math.exp(-Math.pow((b.base.y - show.uShowY.value) * 1.4, 2)) : 0;
-      b.mesh.material.emissiveIntensity = 0.35 + band * 2.5;
+      b.mesh.material.emissiveIntensity = 0.55 + band * 2.5;
     }
 
     starOutline.visible = S.star > 0;
