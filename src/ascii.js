@@ -50,6 +50,8 @@ uniform vec2 uCell;   // 每格设备像素
 uniform vec2 uPx;     // 点阵一个点 = 横/纵各几个设备像素
 uniform float uN;
 uniform vec3 uBg;
+uniform sampler2D tBloom;
+uniform float uBloom;
 
 void main() {
   vec2 fc = gl_FragCoord.xy;
@@ -75,13 +77,43 @@ void main() {
   float lum = dot(cc, vec3(0.3, 0.55, 0.15));
   vec3 col = cc;
   col = mix(col, vec3(lum * 1.1), smoothstep(1.3, 2.2, b) * 0.3); // 只有最亮的一小块略偏白
-  gl_FragColor = vec4(uBg + col * m, 1.0);
+  // 光晕只来自特别亮的格子（星星、烟花、灯光秀），平滑地铺在字符之间；树身不受影响、保持清晰
+  vec3 glow = texture2D(tBloom, fc / (uCell * uGrid)).rgb * uBloom;
+  gl_FragColor = vec4(uBg + col * m + glow, 1.0);
+}
+`;
+
+// 光晕：在低分辨率缓冲上，把超过阈值的亮度往周围 2 格扩散一点
+const BLOOM_FRAG = /* glsl */ `
+uniform sampler2D tScene;
+uniform vec2 uGrid;
+uniform float uThreshold;
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy);
+  vec3 acc = vec3(0.0);
+  float wsum = 0.0;
+  for (int dx = -3; dx <= 3; dx++) {
+    for (int dy = -2; dy <= 2; dy++) {
+      vec2 o = vec2(float(dx), float(dy));
+      float w = exp(-dot(o * vec2(1.0, 1.55), o * vec2(1.0, 1.55)) * 0.35); // 格子是竖长的，竖向距离按 1.55 倍算
+      vec3 c = texture2D(tScene, (cell + o + 0.5) / uGrid).rgb;
+      float b = max(c.r, max(c.g, c.b));
+      acc += c / max(b, 1e-4) * max(b - uThreshold, 0.0) * w;
+      wsum += w;
+    }
+  }
+  gl_FragColor = vec4(acc / wsum, 1.0);
 }
 `;
 
 export class AsciiRenderer {
   constructor(renderer) {
     this.renderer = renderer;
+    this.bloomTarget = new THREE.WebGLRenderTarget(2, 2, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.HalfFloatType,
+    });
     this.target = new THREE.WebGLRenderTarget(2, 2, {
       minFilter: THREE.NearestFilter,
       magFilter: THREE.NearestFilter,
@@ -96,6 +128,8 @@ export class AsciiRenderer {
         uPx: { value: new THREE.Vector2(1, 1) },
         uN: { value: GLYPHS.length },
         uBg: { value: new THREE.Color(0.075, 0.082, 0.105) },
+        tBloom: { value: this.bloomTarget.texture },
+        uBloom: { value: 0.28 },
       },
       vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
       fragmentShader: FRAG,
@@ -105,6 +139,19 @@ export class AsciiRenderer {
     this.quadScene = new THREE.Scene();
     this.quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.material));
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.bloomMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        tScene: { value: this.target.texture },
+        uGrid: this.material.uniforms.uGrid,
+        uThreshold: { value: 2.2 },
+      },
+      vertexShader: 'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: BLOOM_FRAG,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.bloomScene = new THREE.Scene();
+    this.bloomScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.bloomMaterial));
     this.cols = 2;
     this.rows = 2;
     this.aspect = 1;
@@ -123,6 +170,7 @@ export class AsciiRenderer {
     this.rows = Math.ceil(devH / ch);
     this.aspect = (this.cols * cw) / (this.rows * ch);
     this.target.setSize(this.cols, this.rows);
+    this.bloomTarget.setSize(this.cols, this.rows);
     const u = this.material.uniforms;
     u.uGrid.value.set(this.cols, this.rows);
     u.uCell.value.set(cw, ch);
@@ -135,6 +183,8 @@ export class AsciiRenderer {
     r.setClearColor(0x000000, 1);
     r.clear();
     r.render(scene, camera);
+    r.setRenderTarget(this.bloomTarget);
+    r.render(this.bloomScene, this.quadCam);
     r.setRenderTarget(null);
     r.render(this.quadScene, this.quadCam);
   }

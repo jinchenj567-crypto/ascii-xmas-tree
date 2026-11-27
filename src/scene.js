@@ -131,7 +131,7 @@ void main() {
   if (uSparkle > 0.0) {
     // 大部分时间暗着，偶尔“叮”地亮一下
     float f = pow(0.5 + 0.5 * sin(uTime * (2.0 + aSeed.z * 4.0) + aSeed.x * 80.0), 12.0);
-    a *= mix(1.0, 0.15 + 3.0 * f, uSparkle);
+    a *= mix(1.0, 0.2 + 1.6 * f, uSparkle);
   }
   vec4 w = modelMatrix * vec4(p, 1.0);
   w.xyz += dissolveOffset(aSeed);
@@ -443,24 +443,31 @@ function buildBaubles(rand) {
   return { berries, big };
 }
 
-// 地面：印着同心圆的米色圆盘
+// 地面：印着同心圆的卡其色圆盘，有清楚的外沿（原片是一块圆盘，不是铺满的地板）
 function ringTexture() {
   const s = 1024;
   const c = document.createElement('canvas');
   c.width = c.height = s;
   const ctx = c.getContext('2d');
-  // 深色底 + 16 道米色细虚线环：看得清，但不跟树抢
-  ctx.fillStyle = '#14120f';
+  // 深色底 + 13 道偏灰的卡其色细虚线环：比树暗，不抢视线
+  ctx.fillStyle = '#12110e';
   ctx.fillRect(0, 0, s, s);
-  for (let k = 16; k >= 1; k--) {
-    const R = (k / 16.3) * (s / 2);
+  for (let k = 13; k >= 1; k--) {
+    const R = (k / 13.6) * (s / 2);
     ctx.beginPath();
     ctx.arc(s / 2, s / 2, R, 0, Math.PI * 2);
-    ctx.lineWidth = s * 0.009; // 细一点：近处的环会被透视放大，太粗就成了大色块
-    ctx.strokeStyle = k % 2 ? '#e2b96e' : '#a8874c'; // 偏米黄，转成字符后才不发灰
+    ctx.lineWidth = s * 0.011; // 细一点：近处的环会被透视放大，太粗就成了大色块
+    ctx.strokeStyle = k % 2 ? '#cdb888' : '#93825e';
     ctx.setLineDash([s * 0.12, s * 0.04]);
     ctx.stroke();
   }
+  // 外沿：一圈连续的实线，让圆盘有边界
+  ctx.setLineDash([]);
+  ctx.lineWidth = s * 0.014;
+  ctx.strokeStyle = '#c2b089';
+  ctx.beginPath();
+  ctx.arc(s / 2, s / 2, s / 2 - s * 0.01, 0, Math.PI * 2);
+  ctx.stroke();
   const tex = new THREE.CanvasTexture(c);
   tex.anisotropy = 4;
   return tex;
@@ -468,12 +475,12 @@ function ringTexture() {
 
 function buildGround() {
   const mesh = new THREE.Mesh(
-    new THREE.CircleGeometry(10.5, 128), // 竖屏全屏时要铺满画面下方
+    new THREE.CircleGeometry(8, 128), // 留出边界：圆盘之外是夜色
     // 地面环纹自发光一部分，不靠灯光也能看清
     new THREE.MeshLambertMaterial({ map: ringTexture(), emissive: 0xffffff, emissiveMap: null, emissiveIntensity: 0, transparent: true, opacity: 0 }),
   );
   mesh.material.emissiveMap = mesh.material.map;
-  mesh.material.emissiveIntensity = 0.5;
+  mesh.material.emissiveIntensity = 0.45;
   mesh.rotation.x = -Math.PI / 2;
   return mesh;
 }
@@ -530,7 +537,7 @@ function starTexture() {
   c.width = c.height = s;
   const ctx = c.getContext('2d');
   // 小而亮的核 + 细长的十字光芒（两头渐隐）+ 很淡的斜向光芒，参照原片
-  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s * 0.065);
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s * 0.045);
   g.addColorStop(0, 'rgba(255,255,240,1)');
   g.addColorStop(0.5, 'rgba(255,230,170,0.6)');
   g.addColorStop(1, 'rgba(0,0,0,0)');
@@ -541,19 +548,23 @@ function starTexture() {
     ctx.translate(s / 2, s / 2);
     ctx.rotate(angle);
     const lg = ctx.createLinearGradient(-len, 0, len, 0);
+    // 光芒大部分长度都保持亮度，只在末端收掉；否则大半截太暗，转成字符时会消失
     lg.addColorStop(0, 'rgba(255,235,190,0)');
+    lg.addColorStop(0.18, `rgba(255,240,200,${alpha * 0.55})`);
     lg.addColorStop(0.5, `rgba(255,245,215,${alpha})`);
+    lg.addColorStop(0.82, `rgba(255,240,200,${alpha * 0.55})`);
     lg.addColorStop(1, 'rgba(255,235,190,0)');
     ctx.fillStyle = lg;
     ctx.fillRect(-len, -width / 2, len * 2, width);
     ctx.restore();
   };
   // 光芒至少一个字符格宽，否则字符画采样时会被漏掉
-  // 细长的十字（约一格宽），斜向的短而淡
-  ray(0, s / 2, s * 0.03, 1);
-  ray(Math.PI / 2, s * 0.3, s * 0.03, 1); // 竖向光芒短一些，避免像根天线
-  ray(Math.PI / 4, s * 0.18, s * 0.025, 0.5);
-  ray(-Math.PI / 4, s * 0.18, s * 0.025, 0.5);
+  // 星芒宽度要约等于一个字符格：星星先按“一格一像素”渲染，比一格还细的光芒缩小时会被平均掉、看不见
+  ray(0, s / 2, s * 0.085, 1);
+  ray(Math.PI / 2, s * 0.32, s * 0.085, 1); // 竖向短一些，避免像根天线
+  // 八芒星：斜向四道比横竖短一些、淡一些
+  ray(Math.PI / 4, s * 0.25, s * 0.07, 0.7);
+  ray(-Math.PI / 4, s * 0.25, s * 0.07, 0.7);
   return new THREE.CanvasTexture(c);
 }
 
@@ -737,7 +748,7 @@ export function buildWorld() {
   );
   starGlow.position.copy(starOutline.position);
   starGlow.scale.setScalar(3.2); // 光芒比星星本体长，但不能长成“天线”
-  starGlow.material.color.setRGB(3.2, 2.8, 2.0); // 叠加后够亮，光芒才不会被字符画的暗部阈值吃掉
+  starGlow.material.color.setRGB(2.1, 1.9, 1.45); // 够亮才不会被字符画暗部阈值吃掉；核心又略低于光晕阈值，不会糊成一团
   scene.add(starGlow);
 
   const gifts = buildGifts();
@@ -815,10 +826,13 @@ export function buildWorld() {
     starOutline.material.uniforms.uProgress.value = Math.min(1, S.star / 0.7);
     starOutline.material.uniforms.uTip.value = S.star < 0.7 ? 1 : 0;
     // 描完后轮廓退到背后，让位给星光
-    starOutline.material.uniforms.uOpacity.value = 1.2 - 0.8 * smooth(0.7, 1, S.star);
+    starOutline.material.uniforms.uOpacity.value = 1.2 - 1.0 * smooth(0.7, 1, S.star); // 描完后几乎隐去，只留星芒
     const burst = on ? smooth(1.3, 1.7, st) * (1 - smooth(1.9, 2.6, st)) : 0; // 灯光秀结尾星星爆亮
-    starGlow.material.opacity = Math.min(1, smooth(0.65, 1, S.star) * (0.85 + 0.15 * Math.sin(t * 1.6) + burst)) * (1 - S.dissolve);
-    starGlow.scale.setScalar(3.2 * (1 + 0.6 * burst));
+    // 闪烁：慢呼吸 + 偶尔一下快闪；光芒轻轻左右摆
+    const twinkle = 0.8 + 0.12 * Math.sin(t * 1.6) + 0.3 * Math.pow(0.5 + 0.5 * Math.sin(t * 3.7), 8);
+    starGlow.material.opacity = Math.min(1, smooth(0.65, 1, S.star) * (twinkle + burst)) * (1 - S.dissolve);
+    starGlow.scale.setScalar(3.2 * (1 + 0.6 * burst) * (1 + 0.05 * Math.sin(t * 2.3)));
+    starGlow.material.rotation = Math.sin(t * 0.5) * 0.12;
 
     snow.material.uniforms.uOpacity.value = S.snow * 0.8;
     snow.visible = S.snow > 0.01;
