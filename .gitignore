@@ -1,0 +1,9 @@
+node_modules/
+dist/
+# 构建时由 scripts/copy-wasm.mjs 从 node_modules 复制
+public/mediapipe/
+# 本地截图对比
+review/
+# 本地 E 盘工作流脚手架，不属于网页
+ai-storage.json
+src/main.py

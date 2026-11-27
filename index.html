@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#13151b" />
+    <title>字符圣诞树</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 树占满整个画面 -->
+      <section id="stage">
+        <canvas id="gl"></canvas>
+        <canvas id="fx"></canvas>
+      </section>
+
+      <!-- 摄像头：开启后才出现在右上角的小窗里 -->
+      <section id="cam">
+        <video id="video" playsinline muted autoplay></video>
+        <canvas id="overlay"></canvas>
+      </section>
+
+      <div id="hud">
+        <div id="gesture">—</div>
+        <div id="hint"></div>
+        <div id="status"></div>
+      </div>
+
+      <button id="density" type="button" title="切换颗粒大小（D）">颗粒：原片</button>
+
+      <div id="start">
+        <div class="card">
+          <h1>字符圣诞树</h1>
+          <p>用手势一步步把这棵树拼出来</p>
+          <div class="row">
+            <button id="btn-cam" type="button">开启摄像头</button>
+            <button id="btn-demo" class="ghost" type="button">看演示</button>
+          </div>
+          <p class="keys">✋ 开始　☝️ 星星·彩带　🙌 礼物<br />🫶 彩球　✊ 下雪　👋 重来</p>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

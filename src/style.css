@@ -1,0 +1,170 @@
+:root {
+  --bg: #13151b;
+  --panel: #2a241e;
+  --ink: #f4efe6;
+  --muted: rgba(244, 239, 230, 0.6);
+  --accent: #e9c46a;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: #000;
+  color: var(--ink);
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* 竖屏画布；在电脑上居中成手机比例 */
+#app {
+  position: relative;
+  height: 100dvh;
+  width: min(100vw, 56dvh);
+  margin: 0 auto;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* 树占满整个画面 */
+#stage {
+  position: absolute;
+  inset: 0;
+}
+
+#gl,
+#fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+#fx { pointer-events: none; }
+
+/* 摄像头：右上角画中画，开启后才显示 */
+#cam {
+  position: absolute;
+  top: calc(10px + var(--safe-top));
+  right: 10px;
+  width: 30%;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  display: none;
+  z-index: 5;
+}
+
+#cam.on { display: block; }
+
+#video,
+#overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#video {
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+/* 左上角：当前手势 + 下一步提示 */
+#hud {
+  position: absolute;
+  left: 12px;
+  top: calc(12px + var(--safe-top));
+  right: 36%;
+  font-size: 12px;
+  line-height: 1.5;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  z-index: 6;
+}
+
+#gesture {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+#hint { margin-top: 6px; font-size: 14px; color: #fff; }
+#status { margin-top: 2px; color: var(--muted); }
+
+#density {
+  position: absolute;
+  right: 10px;
+  bottom: calc(10px + var(--safe-bottom));
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-family: inherit;
+  cursor: pointer;
+  z-index: 6;
+}
+
+#density:hover { color: var(--ink); }
+
+/* 开始：底部面板，上方能看到开场文字在聚合 */
+#start {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 40px 16px calc(20px + var(--safe-bottom));
+  background: linear-gradient(to top, rgba(12, 13, 17, 0.97) 65%, rgba(12, 13, 17, 0));
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+}
+
+#start.hidden { display: none; }
+#app:has(#start:not(.hidden)) #hud { visibility: hidden; }
+
+.card { width: 100%; max-width: 340px; text-align: center; }
+
+.card h1 {
+  font-size: 20px;
+  letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.card p { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+
+.card .row { display: flex; gap: 10px; }
+
+.card button {
+  flex: 1;
+  padding: 12px 8px;
+  border: 0;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  background: var(--accent);
+  color: #1b1408;
+  cursor: pointer;
+}
+
+.card button.ghost {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-weight: 500;
+}
+
+.card .keys { margin: 12px 0 0; font-size: 12px; line-height: 1.8; }
